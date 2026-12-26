@@ -17,3 +17,7 @@ state-real/session.lock.json
 state-real/last_session_end.txt
 state-real/gaps.csv
 state-real/*.csv
+
+# State never lives in this public repo; it goes to the private state repo.
+state-real/*.json
+state-real/*.json.bak

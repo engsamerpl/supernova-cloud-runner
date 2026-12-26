@@ -12,12 +12,8 @@ on:
         description: "Session length in minutes"
         required: false
         default: "345"
-  # Watchdog only. The chain below is what keeps the bot running; this restarts it
-  # when the chain breaks. His file used */30; */10 recovers three times faster and
-  # costs nothing, because a scheduled run that finds a session already running is
-  # held by the concurrency group and dropped.
-  schedule:
-    - cron: '*/10 * * * *'
+  # The */10 watchdog is deliberately OFF until the cutover. A chain that starts
+  # itself is how three 345-minute sessions ran on 26 Dec without anyone asking.
 
 concurrency:
   group: supernova-session
@@ -107,16 +103,37 @@ jobs:
       - name: Install python deps
         run: python -m pip install --upgrade pip MetaTrader5 tzdata psutil selenium
 
-      - name: Seed state from secret (first run only)
+      - name: Restore state from the private state repo
         shell: pwsh
         env:
+          STATE_REPO_KEY_B64: ${{ secrets.STATE_REPO_KEY_B64 }}
+          STATE_REPO: ${{ vars.STATE_REPO || 'engsamerpl/supernova-state' }}
           STATE_SEED_B64: ${{ secrets.STATE_SEED_B64 }}
         run: |
-          $existing = Get-ChildItem "state-real" -Filter "SignalRunner*_state.json" -File -ErrorAction SilentlyContinue
-          if ($existing) { Write-Host "STATE SEED skipped - the branch already has state"; exit 0 }
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force "state-real" | Out-Null
+          $have = Get-ChildItem "state-real" -Filter "SignalRunner*_state.json" -File -ErrorAction SilentlyContinue
+          if ($have) { Write-Host "STATE RESTORE skipped - the checkout already has state"; exit 0 }
+          if ($env:STATE_REPO_KEY_B64) {
+            $kf = Join-Path $env:RUNNER_TEMP "staterepokey"
+            [IO.File]::WriteAllBytes($kf, [Convert]::FromBase64String($env:STATE_REPO_KEY_B64))
+            $kh = Join-Path $env:RUNNER_TEMP "known_hosts"
+            $env:GIT_SSH_COMMAND = "ssh -i `"$kf`" -o StrictHostKeyChecking=no -o UserKnownHostsFile=`"$kh`""
+            $dst = Join-Path $env:RUNNER_TEMP "state-repo"
+            git clone --depth 1 "git@github.com:$($env:STATE_REPO).git" $dst
+            Remove-Item -Force $kf -ErrorAction SilentlyContinue
+            if (Test-Path (Join-Path $dst "state-real")) {
+              Copy-Item (Join-Path $dst "state-real\*.json") "state-real\" -Force -ErrorAction SilentlyContinue
+            }
+            Remove-Item -Recurse -Force $dst -ErrorAction SilentlyContinue
+            $got = Get-ChildItem "state-real" -Filter "SignalRunner*_state.json" -File -ErrorAction SilentlyContinue
+            if ($got) { Write-Host "STATE RESTORED from $($env:STATE_REPO) $($got.Name) bytes=$($got.Length)"; exit 0 }
+            Write-Host "STATE REPO had no state file"
+          } else {
+            Write-Host "STATE REPO skipped - STATE_REPO_KEY_B64 is not set"
+          }
           if (-not $env:STATE_SEED_B64) { Write-Host "STATE SEED skipped - STATE_SEED_B64 is not set"; exit 0 }
-          # The secret holds gzip(base64) of the seed state: the plain base64 is 50 KB,
-          # over the 48 KB secret limit. It is written once, then the bot seals it.
+          # First run only. gzip(base64) of the seed: plain base64 is 50 KB, over the 48 KB cap.
           $gz = [Convert]::FromBase64String($env:STATE_SEED_B64)
           $in = New-Object IO.MemoryStream(,$gz)
           $gzs = New-Object IO.Compression.GzipStream($in, [IO.Compression.CompressionMode]::Decompress)
@@ -165,23 +182,42 @@ jobs:
           Get-ChildItem (Join-Path $env:RUNNER_TEMP "") -Filter "*botkey*" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
           Write-Host "bot code, tokens and logs removed"
 
-      - name: Commit state for the next session
+      - name: Commit state to the private state repo
         if: always()
         shell: pwsh
+        env:
+          STATE_REPO_KEY_B64: ${{ secrets.STATE_REPO_KEY_B64 }}
+          STATE_REPO: ${{ vars.STATE_REPO || 'engsamerpl/supernova-state' }}
         run: |
+          if (-not $env:STATE_REPO_KEY_B64) { Write-Host "STATE COMMIT skipped - STATE_REPO_KEY_B64 is not set"; exit 0 }
+          $files = Get-ChildItem "state-real" -File -ErrorAction SilentlyContinue
+          if (-not $files) { Write-Host "STATE COMMIT skipped - nothing in state-real"; exit 0 }
+          $kf = Join-Path $env:RUNNER_TEMP "staterepokey"
+          [IO.File]::WriteAllBytes($kf, [Convert]::FromBase64String($env:STATE_REPO_KEY_B64))
+          $kh = Join-Path $env:RUNNER_TEMP "known_hosts"
+          $env:GIT_SSH_COMMAND = "ssh -i `"$kf`" -o StrictHostKeyChecking=no -o UserKnownHostsFile=`"$kh`""
+          $dst = Join-Path $env:RUNNER_TEMP "state-out"
+          git clone "git@github.com:$($env:STATE_REPO).git" $dst
+          Remove-Item -Force $kf -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force (Join-Path $dst "state-real") | Out-Null
+          Copy-Item "state-real\*.json" (Join-Path $dst "state-real") -Force
+          Push-Location $dst
           git config user.name "supernova-cloud"
           git config user.email "actions@users.noreply.github.com"
-          git add state-real
+          git add -A
           if (git diff --cached --quiet) {
-            Write-Host "no state changes"
+            Write-Host "STATE COMMIT no changes"
           } else {
-            git commit -m "state $(Get-Date -Format o)"
-            git pull --rebase origin main
-            git push
+            git commit -m "state $(Get-Date -Format o)" | Out-Null
+            git push origin HEAD:main
+            Write-Host "STATE COMMITTED to $($env:STATE_REPO) $((git rev-parse --short HEAD))"
           }
+          Pop-Location
 
-      - name: Queue the next session
-        if: always()
+      # The next session is started by hand until the cutover. This step is what
+      # chained four sessions on 26 Dec, so it stays off until the user says go.
+      - name: Queue the next session (cutover only)
+        if: always() && vars.AUTOCHAIN == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
