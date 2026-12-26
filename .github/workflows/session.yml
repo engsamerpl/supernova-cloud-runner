@@ -124,7 +124,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "state repo clone failed" }
             Remove-Item -Force $kf -ErrorAction SilentlyContinue
             if (Test-Path (Join-Path $dst "state-real")) {
-              Copy-Item (Join-Path $dst "state-real\*.json") "state-real\" -Force -ErrorAction SilentlyContinue
+              Copy-Item (Join-Path $dst "state-real\*") "state-real\" -Force -ErrorAction SilentlyContinue
             }
             Remove-Item -Recurse -Force $dst -ErrorAction SilentlyContinue
             $got = Get-ChildItem "state-real" -Filter "SignalRunner*_state.json" -File -ErrorAction SilentlyContinue
@@ -172,6 +172,18 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+      - name: Upload session log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: session-log-${{ github.run_id }}
+          path: |
+            runner/*_log.txt
+            runner/*.log
+            session_stdout.log
+          retention-days: 14
+          if-no-files-found: warn
+
       - name: Remove bot code, tokens and logs
         if: always()
         shell: pwsh
@@ -202,7 +214,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "state repo clone failed" }
           Remove-Item -Force $kf -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force (Join-Path $dst "state-real") | Out-Null
-          Copy-Item "state-real\*.json" (Join-Path $dst "state-real") -Force
+          Copy-Item "state-real\*" (Join-Path $dst "state-real") -Force
           Push-Location $dst
           git config user.name "supernova-cloud"
           git config user.email "actions@users.noreply.github.com"
