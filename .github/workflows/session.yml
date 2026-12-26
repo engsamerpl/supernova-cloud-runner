@@ -213,7 +213,6 @@ jobs:
           $dst = Join-Path $env:RUNNER_TEMP "state-out"
           git clone "git@github.com:$($env:STATE_REPO).git" $dst
           if ($LASTEXITCODE -ne 0) { throw "state repo clone failed" }
-          Remove-Item -Force $kf -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force (Join-Path $dst "state-real") | Out-Null
           Copy-Item "state-real\*" (Join-Path $dst "state-real") -Force
           Push-Location $dst
@@ -229,6 +228,9 @@ jobs:
             Write-Host "STATE COMMITTED to $($env:STATE_REPO) $((git rev-parse --short HEAD))"
           }
           Pop-Location
+          # The key is deleted only after the push: deleting it straight after the clone
+          # left git with no identity for the push and cost the 26 Dec session its state.
+          Remove-Item -Force $kf -ErrorAction SilentlyContinue
 
       # The next session is started by hand until the cutover. This step is what
       # chained four sessions on 26 Dec, so it stays off until the user says go.
