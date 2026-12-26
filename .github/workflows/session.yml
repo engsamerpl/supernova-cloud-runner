@@ -1,0 +1,185 @@
+name: session
+
+# Adapted from engsamer-pl/supernova-cloud-runner .github/workflows/session.yml
+# (branch main, tip 9fd999f), which ran SignalRunner17 on this account for a week.
+# The shape is his: one session per job, 345 minutes, the job queues its successor.
+# The list of changes from his file is in APPLY.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      session_max_min:
+        description: "Session length in minutes"
+        required: false
+        default: "345"
+  # Watchdog only. The chain below is what keeps the bot running; this restarts it
+  # when the chain breaks. His file used */30; */10 recovers three times faster and
+  # costs nothing, because a scheduled run that finds a session already running is
+  # held by the concurrency group and dropped.
+  schedule:
+    - cron: '*/10 * * * *'
+
+concurrency:
+  group: supernova-session
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  session:
+    runs-on: windows-latest
+    # GitHub kills a hosted job at 360 minutes. 355 leaves room for the terminal
+    # install, 345 minutes of bot, the state commit and the handoff.
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache MT5 terminal
+        id: cache-mt5
+        uses: actions/cache@v4
+        with:
+          path: |
+            C:\Program Files\MetaTrader 5 EXNESS
+          key: mq-mt5-exness-v2
+
+      - name: Install MetaTrader 5 terminal
+        if: steps.cache-mt5.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # His file used download.terminal.free. Same CDN, same 5,897,168-byte file,
+          # but this is MetaQuotes' own host, so the artifact comes from the vendor.
+          $url = "https://download.mql5.com/cdn/web/exness.technologies.ltd/mt5/exness5setup.exe"
+          $dst = "$env:RUNNER_TEMP\exness5setup.exe"
+          Invoke-WebRequest -Uri $url -OutFile $dst
+          $p = Start-Process -FilePath $dst -ArgumentList "/auto" -PassThru -Wait
+          Write-Host "installer exit: $($p.ExitCode)"
+          Start-Sleep -Seconds 10
+
+      - name: Locate terminal
+        shell: pwsh
+        run: |
+          $exe = $null
+          foreach ($c in @("C:\Program Files\MetaTrader 5 EXNESS","C:\Program Files\Exness MetaTrader 5","C:\Program Files\MetaTrader 5")) {
+            $t = Join-Path $c "terminal64.exe"
+            if (Test-Path $t) { $exe = $t; break }
+          }
+          if (-not $exe) {
+            $f = Get-ChildItem "C:\Program Files" -Recurse -Filter terminal64.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($f) { $exe = $f.FullName }
+          }
+          if (-not $exe) { throw "terminal64.exe not found after install" }
+          "MT5_PATH=$exe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          Write-Host "MT5_EXE $exe"
+
+      - name: Fetch bot code (private, removed at end of job)
+        shell: pwsh
+        env:
+          BOT_KEY_B64: ${{ secrets.BOT_KEY_B64 }}
+          BOT_FILE: ${{ vars.BOT_FILE || 'SignalRunner83.py' }}
+          BOT_REPO: ${{ vars.BOT_REPO || 'engsamerpl/supernova-bot' }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:BOT_KEY_B64) { throw "BOT_KEY_B64 secret is missing" }
+          $name = $env:BOT_FILE
+          $kf = Join-Path $env:RUNNER_TEMP "botkey"
+          [IO.File]::WriteAllBytes($kf, [Convert]::FromBase64String($env:BOT_KEY_B64))
+          $kh = Join-Path $env:RUNNER_TEMP "known_hosts"
+          $env:GIT_SSH_COMMAND = "ssh -i `"$kf`" -o StrictHostKeyChecking=no -o UserKnownHostsFile=`"$kh`""
+          git clone --depth 1 "git@github.com:$($env:BOT_REPO).git" (Join-Path $env:RUNNER_TEMP "botsrc")
+          $src = Get-ChildItem (Join-Path $env:RUNNER_TEMP "botsrc") -Filter $name -File -Recurse |
+            Where-Object { $_.DirectoryName -notmatch "__pycache__" } | Select-Object -First 1
+          if (-not $src) { throw "$name not found in $($env:BOT_REPO)" }
+          Get-ChildItem "runner" -Filter "SignalRunner*.py" -File -ErrorAction SilentlyContinue | Remove-Item -Force
+          Copy-Item $src.FullName (Join-Path "runner" $src.Name) -Force
+          Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP "botsrc")
+          Remove-Item -Force $kf
+          $botFile = Join-Path "runner" $src.Name
+          Write-Host "BOT_FETCHED name=$($src.Name) bytes=$((Get-Item $botFile).Length)"
+          Write-Host "BOT_MD5 $((Get-FileHash $botFile -Algorithm MD5).Hash.ToLower())"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install python deps
+        run: python -m pip install --upgrade pip MetaTrader5 tzdata psutil selenium
+
+      - name: Seed state from secret (first run only)
+        shell: pwsh
+        env:
+          STATE_SEED_B64: ${{ secrets.STATE_SEED_B64 }}
+        run: |
+          $existing = Get-ChildItem "state-real" -Filter "SignalRunner*_state.json" -File -ErrorAction SilentlyContinue
+          if ($existing) { Write-Host "STATE SEED skipped - the branch already has state"; exit 0 }
+          if (-not $env:STATE_SEED_B64) { Write-Host "STATE SEED skipped - STATE_SEED_B64 is not set"; exit 0 }
+          $bytes = [Convert]::FromBase64String($env:STATE_SEED_B64)
+          [IO.File]::WriteAllBytes("state-real\SignalRunner83_state.json", $bytes)
+          Write-Host "STATE SEEDED bytes=$($bytes.Length)"
+
+      - name: Run trading session
+        env:
+          MT5_LOGIN: ${{ secrets.EX_REAL_LOGIN }}
+          MT5_PASSWORD: ${{ secrets.EX_REAL_PASSWORD }}
+          MT5_SERVER: ${{ secrets.EX_REAL_SERVER }}
+          STATE_DIR: state-real
+          # The bot seals its state with this key. It must be the same key the existing
+          # SignalRunner17_state.json was sealed with, or the bot cannot open it.
+          STATE_KEY_B64: ${{ secrets.STATE_KEY_B64 }}
+          READ_ONLY: 'false'
+          # Anything except the exact string "false" is a dry run.
+          SIGNAL_DRY_RUN: ${{ vars.SIGNAL_DRY_RUN || 'true' }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          BOT_FILE: ${{ vars.BOT_FILE || 'SignalRunner83.py' }}
+          SESSION_MAX_MIN: ${{ inputs.session_max_min || '345' }}
+        run: python runner/signal_session.py
+
+      # Public repo: the job log is public, so only the redacted summary is uploaded.
+      - name: Keep the redacted summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: session-summary-${{ github.run_id }}
+          path: session-summary.txt
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Remove bot code, tokens and logs
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem "runner" -Filter "SignalRunner*.py" -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+          Remove-Item "runner\tokens.json","runner\tokens.json.tmp" -Force -ErrorAction SilentlyContinue
+          Remove-Item "runner\*_log.txt" -Force -ErrorAction SilentlyContinue
+          Remove-Item "session_stdout.log" -Force -ErrorAction SilentlyContinue
+          Get-ChildItem (Join-Path $env:RUNNER_TEMP "") -Filter "*botkey*" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+          Write-Host "bot code, tokens and logs removed"
+
+      - name: Commit state for the next session
+        if: always()
+        shell: pwsh
+        run: |
+          git config user.name "supernova-cloud"
+          git config user.email "actions@users.noreply.github.com"
+          git add state-real
+          if (git diff --cached --quiet) {
+            Write-Host "no state changes"
+          } else {
+            git commit -m "state $(Get-Date -Format o)"
+            git pull --rebase origin main
+            git push
+          }
+
+      - name: Queue the next session
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json" }
+          $uri = "https://api.github.com/repos/${{ github.repository }}/actions/workflows/session.yml/dispatches"
+          Invoke-RestMethod -Method Post -Uri $uri -Headers $headers -Body '{"ref":"main"}' -ContentType "application/json"
+          Write-Host "NEXT_SESSION_QUEUED"
