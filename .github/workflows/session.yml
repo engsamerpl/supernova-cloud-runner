@@ -128,7 +128,8 @@ jobs:
             }
             Remove-Item -Recurse -Force $dst -ErrorAction SilentlyContinue
             $got = Get-ChildItem "state-real" -Filter "SignalRunner*_state.json" -File -ErrorAction SilentlyContinue
-            if ($got) { Write-Host "STATE RESTORED from $($env:STATE_REPO) $($got.Name) bytes=$($got.Length)"; exit 0 }
+            $marker = Test-Path "state-real\ENTRIES_ENABLED"
+            if ($got) { Write-Host "STATE RESTORED from $($env:STATE_REPO) $($got.Name) bytes=$($got.Length) entries_enabled=$marker files=$((Get-ChildItem 'state-real' -File).Name -join ',')"; exit 0 }
             Write-Host "STATE REPO had no state file"
           } else {
             Write-Host "STATE REPO skipped - STATE_REPO_KEY_B64 is not set"
