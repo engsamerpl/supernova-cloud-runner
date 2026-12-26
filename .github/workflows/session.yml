@@ -115,7 +115,14 @@ jobs:
           $existing = Get-ChildItem "state-real" -Filter "SignalRunner*_state.json" -File -ErrorAction SilentlyContinue
           if ($existing) { Write-Host "STATE SEED skipped - the branch already has state"; exit 0 }
           if (-not $env:STATE_SEED_B64) { Write-Host "STATE SEED skipped - STATE_SEED_B64 is not set"; exit 0 }
-          $bytes = [Convert]::FromBase64String($env:STATE_SEED_B64)
+          # The secret holds gzip(base64) of the seed state: the plain base64 is 50 KB,
+          # over the 48 KB secret limit. It is written once, then the bot seals it.
+          $gz = [Convert]::FromBase64String($env:STATE_SEED_B64)
+          $in = New-Object IO.MemoryStream(,$gz)
+          $gzs = New-Object IO.Compression.GzipStream($in, [IO.Compression.CompressionMode]::Decompress)
+          $out = New-Object IO.MemoryStream
+          $gzs.CopyTo($out); $gzs.Close()
+          $bytes = $out.ToArray()
           [IO.File]::WriteAllBytes("state-real\SignalRunner83_state.json", $bytes)
           Write-Host "STATE SEEDED bytes=$($bytes.Length)"
 
