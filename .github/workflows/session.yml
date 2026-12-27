@@ -158,6 +158,7 @@ jobs:
           # Anything except the exact string "false" is a dry run.
           SIGNAL_DRY_RUN: ${{ vars.SIGNAL_DRY_RUN || 'true' }}
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          SIGNALS_API_TOKEN: 'feed-only'
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           BOT_FILE: ${{ vars.BOT_FILE || 'SignalRunner83.py' }}
           SESSION_MAX_MIN: ${{ inputs.session_max_min || '345' }}
