@@ -216,15 +216,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "state repo clone failed" }
           New-Item -ItemType Directory -Force (Join-Path $dst "state-real") | Out-Null
           Copy-Item "state-real\*" (Join-Path $dst "state-real") -Force
-          # The day archives under history/ belong with the state: the bot writes them beside
-          # itself, which is the ephemeral checkout, so without this they die with the job.
-          if (Test-Path "history") {
-            New-Item -ItemType Directory -Force (Join-Path $dst "history") | Out-Null
-            Copy-Item "history\*" (Join-Path $dst "history") -Force
-            Write-Host "HISTORY COPIED $((Get-ChildItem 'history' -File).Name -join ',')"
-          } else {
-            Write-Host "HISTORY none this session"
-          }
           Push-Location $dst
           git config user.name "supernova-cloud"
           git config user.email "actions@users.noreply.github.com"
