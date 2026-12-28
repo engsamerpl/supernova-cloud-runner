@@ -90,6 +90,8 @@ jobs:
           if (-not $src) { throw "$name not found in $($env:BOT_REPO)" }
           Get-ChildItem "runner" -Filter "SignalRunner*.py" -File -ErrorAction SilentlyContinue | Remove-Item -Force
           Copy-Item $src.FullName (Join-Path "runner" $src.Name) -Force
+          Copy-Item (Join-Path $env:RUNNER_TEMP "botsrc\range_table.json") (Join-Path "runner" "range_table.json") -Force -ErrorAction SilentlyContinue
+          Write-Host "RANGE TABLE present=$([bool](Test-Path (Join-Path 'runner' 'range_table.json')))"
           Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP "botsrc")
           Remove-Item -Force $kf
           $botFile = Join-Path "runner" $src.Name
