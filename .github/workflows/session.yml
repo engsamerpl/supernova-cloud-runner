@@ -214,7 +214,7 @@ jobs:
           $kh = Join-Path $env:RUNNER_TEMP "known_hosts"
           $env:GIT_SSH_COMMAND = "ssh -i `"$kf`" -o StrictHostKeyChecking=no -o UserKnownHostsFile=`"$kh`""
           $dst = Join-Path $env:RUNNER_TEMP "state-out"
-          git clone "git@github.com:$($env:STATE_REPO).git" $dst
+          git clone --depth 1 "git@github.com:$($env:STATE_REPO).git" $dst
           if ($LASTEXITCODE -ne 0) { throw "state repo clone failed" }
           New-Item -ItemType Directory -Force (Join-Path $dst "state-real") | Out-Null
           Copy-Item "state-real\*" (Join-Path $dst "state-real") -Force
