@@ -28,13 +28,22 @@ def main():
     cj = http.cookiejar.CookieJar()
     op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
     body = urllib.parse.urlencode({"token": TOKEN}).encode()
-    r = op.open(urllib.request.Request(BASE + "/login", data=body, method="POST"), timeout=30)
-    say("BUS LOGIN http=%s" % r.status)
+    UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+          "Chrome/120.0 Safari/537.36")
+    hdrs = {"User-Agent": UA, "Accept": "application/json, text/plain, */*",
+            "Content-Type": "application/x-www-form-urlencoded"}
+    try:
+        r = op.open(urllib.request.Request(BASE + "/login", data=body, method="POST",
+                                          headers=hdrs), timeout=30)
+        say("BUS LOGIN http=%s" % r.status)
+    except urllib.error.HTTPError as e:
+        say("BUS LOGIN FAILED http=%s body=%s" % (e.code, (e.read() or b"")[:300]))
+        return 2
     recs, limit = [], 50
     while limit <= 2000:
         u = "%s/signals?limit=%d" % (BASE, limit)
         try:
-            with op.open(u, timeout=60) as resp:
+            with op.open(urllib.request.Request(u, headers=hdrs), timeout=60) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
         except Exception as e:
             say("BUS READ limit=%d FAILED %s" % (limit, e))
