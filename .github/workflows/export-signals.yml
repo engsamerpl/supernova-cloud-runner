@@ -1,0 +1,34 @@
+name: export-signals
+
+# One-shot, read-only dump of the signal archive. workflow_dispatch only, own concurrency group,
+# no schedule. It does not install MT5, does not fetch the bot and does not touch the state repo.
+on:
+  workflow_dispatch:
+    inputs:
+      chunk:
+        description: "Records per ntfy file"
+        required: false
+        default: "25"
+
+concurrency:
+  group: export-signals
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Dump the signal archive
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          SIGNALS_CHUNK: ${{ inputs.chunk }}
+        run: python runner/export_signals.py
