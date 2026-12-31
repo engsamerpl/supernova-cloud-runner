@@ -84,6 +84,7 @@ jobs:
           M5_SYMBOLS: ${{ inputs.symbols }}
           M5_FROM: ${{ inputs.from }}
           M5_TO: ${{ inputs.to }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
         run: python runner/export_m5.py
 
       - name: Upload the bars

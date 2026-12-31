@@ -95,6 +95,30 @@ def main():
         except Exception as e:
             say("M5 %s ERROR %s" % (sym, e))
             rows.append({"symbol": sym, "count": 0, "error": str(e)})
+    # Delivery: the artifact needs a token to download, so the same payload also goes to the
+    # user's own ntfy topic as one gzipped file. No repo is touched either way.
+    topic = (os.environ.get("NTFY_TOPIC") or "").strip()
+    if topic:
+        try:
+            import gzip
+            import urllib.request
+            combined = {"from": FROM, "to": TO, "total_bars": total,
+                        "symbols": {r["symbol"]: None for r in rows}}
+            for r in rows:
+                path = os.path.join(OUT, "%s.json" % r["symbol"])
+                if os.path.exists(path):
+                    with open(path, encoding="utf-8") as f:
+                        combined["symbols"][r["symbol"]] = json.load(f)["bars"]
+            blob = json.dumps(combined, separators=(",", ":")).encode("utf-8")
+            gz = gzip.compress(blob, 9)
+            req = urllib.request.Request("https://ntfy.sh/%s" % topic, data=gz, method="PUT",
+                                         headers={"Filename": "m5-export.json.gz",
+                                                  "Title": "m5-export",
+                                                  "Content-Type": "application/gzip"})
+            urllib.request.urlopen(req, timeout=120)
+            say("M5 POSTED ntfy bytes=%d gz=%d" % (len(blob), len(gz)))
+        except Exception as e:
+            say("M5 POST ntfy FAILED %s" % e)
     with open(os.path.join(OUT, "_summary.json"), "w", encoding="utf-8") as f:
         json.dump({"from": FROM, "to": TO, "symbols": rows, "total_bars": total}, f, indent=1)
     say("M5 EXPORT DONE symbols=%d bars=%d" % (len(SYMBOLS), total))
