@@ -18,6 +18,10 @@ on:
         description: "End (server time)"
         required: true
         default: "2026.12.31 23:59"
+      timeframe:
+        description: "M1, M5, M15, M30 or H1"
+        required: true
+        default: "M5"
 
 concurrency:
   group: export-m5
@@ -84,6 +88,7 @@ jobs:
           M5_SYMBOLS: ${{ inputs.symbols }}
           M5_FROM: ${{ inputs.from }}
           M5_TO: ${{ inputs.to }}
+          M5_TIMEFRAME: ${{ inputs.timeframe }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
         run: python runner/export_m5.py
 
@@ -91,7 +96,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: m5-export-${{ github.run_id }}
+          name: bars-export-${{ github.run_id }}
           path: export/
           retention-days: 30
           if-no-files-found: warn

@@ -27,6 +27,7 @@ SYMBOLS = [s.strip() for s in (os.environ.get("M5_SYMBOLS") or "").split(",") if
 FROM = os.environ.get("M5_FROM", "2026.11.05 00:00")
 TO = os.environ.get("M5_TO", "2026.12.31 23:59")
 OUT = os.environ.get("M5_OUT", "export")
+TF_NAME = (os.environ.get("M5_TIMEFRAME") or "M5").strip().upper()
 
 
 def say(msg):
@@ -65,6 +66,9 @@ def login():
 def main():
     if not SYMBOLS:
         raise SystemExit("M5_SYMBOLS is empty")
+    tf = {"M1": 1, "M5": 5, "M15": 15, "M30": 30, "H1": 16385}.get(TF_NAME)
+    if tf is None:
+        raise SystemExit("M5_TIMEFRAME %s is not supported" % TF_NAME)
     d_from, d_to = parse_dt(FROM), parse_dt(TO)
     os.makedirs(OUT, exist_ok=True)
     if not login():
@@ -77,19 +81,19 @@ def main():
                 say("M5 %s SKIP symbol_select failed (%s)" % (sym, mt5.last_error()))
                 rows.append({"symbol": sym, "count": 0, "error": "symbol_select"})
                 continue
-            bars = mt5.copy_rates_range(sym, mt5.TIMEFRAME_M5, d_from, d_to)
+            bars = mt5.copy_rates_range(sym, tf, d_from, d_to)
             if bars is None:
                 say("M5 %s SKIP copy_rates_range None (%s)" % (sym, mt5.last_error()))
                 rows.append({"symbol": sym, "count": 0, "error": str(mt5.last_error())})
                 continue
             data = [[int(b["time"]), float(b["open"]), float(b["high"]), float(b["low"]),
                      float(b["close"])] for b in bars]
-            rec = {"symbol": sym, "count": len(data), "from": FROM, "to": TO, "bars": data}
+            rec = {"symbol": sym, "tf": TF_NAME, "count": len(data), "from": FROM, "to": TO, "bars": data}
             with open(os.path.join(OUT, "%s.json" % sym), "w", encoding="utf-8") as f:
                 json.dump(rec, f, separators=(",", ":"))
             first = datetime.datetime.utcfromtimestamp(data[0][0]).strftime("%Y-%m-%d %H:%M") if data else "-"
             last = datetime.datetime.utcfromtimestamp(data[-1][0]).strftime("%Y-%m-%d %H:%M") if data else "-"
-            say("M5 %s count=%d first=%s last=%s" % (sym, len(data), first, last))
+            say("%s %s count=%d first=%s last=%s" % (TF_NAME, sym, len(data), first, last))
             rows.append({"symbol": sym, "count": len(data), "first": first, "last": last})
             total += len(data)
         except Exception as e:
@@ -115,8 +119,8 @@ def main():
                     try:
                         req = urllib.request.Request(
                             "https://ntfy.sh/%s" % topic, data=gz, method="PUT",
-                            headers={"Filename": "%s.json.gz" % r["symbol"],
-                                     "Title": "m5 %s" % r["symbol"],
+                            headers={"Filename": "%s_%s.json.gz" % (r["symbol"], TF_NAME),
+                                     "Title": "%s %s" % (TF_NAME.lower(), r["symbol"]),
                                      "Content-Type": "application/gzip"})
                         urllib.request.urlopen(req, timeout=60)
                         posted += 1
@@ -130,7 +134,7 @@ def main():
         say("M5 POSTED ntfy files=%d of %d" % (posted, len(rows)))
     with open(os.path.join(OUT, "_summary.json"), "w", encoding="utf-8") as f:
         json.dump({"from": FROM, "to": TO, "symbols": rows, "total_bars": total}, f, indent=1)
-    say("M5 EXPORT DONE symbols=%d bars=%d" % (len(SYMBOLS), total))
+    say("%s EXPORT DONE symbols=%d bars=%d" % (TF_NAME, len(SYMBOLS), total))
     try:
         mt5.shutdown()
     except Exception:
