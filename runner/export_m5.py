@@ -95,30 +95,39 @@ def main():
         except Exception as e:
             say("M5 %s ERROR %s" % (sym, e))
             rows.append({"symbol": sym, "count": 0, "error": str(e)})
-    # Delivery: the artifact needs a token to download, so the same payload also goes to the
-    # user's own ntfy topic as one gzipped file. No repo is touched either way.
+    # Delivery: the artifact needs a token to download, so every symbol also goes to the user's
+    # own ntfy topic as its own small gzipped file (the free tier refuses anything near 4 MB, and
+    # one symbol is about 100 KB). No repo is touched either way.
     topic = (os.environ.get("NTFY_TOPIC") or "").strip()
     if topic:
-        try:
-            import gzip
-            import urllib.request
-            combined = {"from": FROM, "to": TO, "total_bars": total,
-                        "symbols": {r["symbol"]: None for r in rows}}
-            for r in rows:
-                path = os.path.join(OUT, "%s.json" % r["symbol"])
-                if os.path.exists(path):
-                    with open(path, encoding="utf-8") as f:
-                        combined["symbols"][r["symbol"]] = json.load(f)["bars"]
-            blob = json.dumps(combined, separators=(",", ":")).encode("utf-8")
-            gz = gzip.compress(blob, 9)
-            req = urllib.request.Request("https://ntfy.sh/%s" % topic, data=gz, method="PUT",
-                                         headers={"Filename": "m5-export.json.gz",
-                                                  "Title": "m5-export",
-                                                  "Content-Type": "application/gzip"})
-            urllib.request.urlopen(req, timeout=120)
-            say("M5 POSTED ntfy bytes=%d gz=%d" % (len(blob), len(gz)))
-        except Exception as e:
-            say("M5 POST ntfy FAILED %s" % e)
+        import gzip
+        import urllib.request
+        posted = 0
+        for r in rows:
+            path = os.path.join(OUT, "%s.json" % r["symbol"])
+            if not os.path.exists(path):
+                continue
+            try:
+                with open(path, encoding="utf-8") as f:
+                    blob = f.read().encode("utf-8")
+                gz = gzip.compress(blob, 9)
+                for attempt in (1, 2):
+                    try:
+                        req = urllib.request.Request(
+                            "https://ntfy.sh/%s" % topic, data=gz, method="PUT",
+                            headers={"Filename": "%s.json.gz" % r["symbol"],
+                                     "Title": "m5 %s" % r["symbol"],
+                                     "Content-Type": "application/gzip"})
+                        urllib.request.urlopen(req, timeout=60)
+                        posted += 1
+                        break
+                    except Exception as e:
+                        say("M5 POST %s attempt %d failed %s" % (r["symbol"], attempt, e))
+                        time.sleep(2)
+                time.sleep(0.4)
+            except Exception as e:
+                say("M5 POST %s FAILED %s" % (r["symbol"], e))
+        say("M5 POSTED ntfy files=%d of %d" % (posted, len(rows)))
     with open(os.path.join(OUT, "_summary.json"), "w", encoding="utf-8") as f:
         json.dump({"from": FROM, "to": TO, "symbols": rows, "total_bars": total}, f, indent=1)
     say("M5 EXPORT DONE symbols=%d bars=%d" % (len(SYMBOLS), total))
