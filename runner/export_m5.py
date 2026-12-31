@@ -1,0 +1,109 @@
+"""One-shot M5 export from the broker terminal. Read-only: it copies bars and exits.
+
+Nothing here touches the bot: no state, no tokens, no orders, no trading rule. It logs the
+terminal in with the same secrets the session uses, copies M5 bars for the symbols it is given
+over a date range, writes one JSON per symbol, and prints a summary line per symbol.
+
+Env:
+  MT5_LOGIN / MT5_PASSWORD / MT5_SERVER   the account (same names as the session)
+  MT5_PATH                                terminal64.exe
+  M5_SYMBOLS   comma-separated broker symbols (EURUSDc, BTCUSDc, ...)
+  M5_FROM      "2026.11.05 00:00"   M5_TO "2026.12.31 23:59"   (server time)
+  M5_OUT       output directory (default: export)
+"""
+import datetime
+import json
+import os
+import sys
+import time
+
+import MetaTrader5 as mt5
+
+LOGIN = (os.environ.get("MT5_LOGIN") or os.environ.get("EX_REAL_LOGIN") or "").strip()
+PASSWORD = os.environ.get("MT5_PASSWORD") or os.environ.get("EX_REAL_PASSWORD") or ""
+SERVER = (os.environ.get("MT5_SERVER") or os.environ.get("EX_REAL_SERVER") or "").strip()
+PATH = os.environ.get("MT5_PATH") or ""
+SYMBOLS = [s.strip() for s in (os.environ.get("M5_SYMBOLS") or "").split(",") if s.strip()]
+FROM = os.environ.get("M5_FROM", "2026.11.05 00:00")
+TO = os.environ.get("M5_TO", "2026.12.31 23:59")
+OUT = os.environ.get("M5_OUT", "export")
+
+
+def say(msg):
+    print(msg, flush=True)
+
+
+def parse_dt(s):
+    return datetime.datetime.strptime(s, "%Y.%m.%d %H:%M")
+
+
+def login():
+    for attempt in range(1, 5):
+        try:
+            if PATH and os.path.exists(PATH):
+                ok = mt5.initialize(PATH, login=int(LOGIN), password=PASSWORD,
+                                    server=SERVER, timeout=180000)
+            else:
+                ok = mt5.initialize(login=int(LOGIN), password=PASSWORD, server=SERVER,
+                                    timeout=180000)
+        except Exception as e:
+            say("MT5 initialize raised %s" % e)
+            ok = False
+        say("MT5 initialize attempt %d -> %s (last_error %s)" % (attempt, ok, mt5.last_error()))
+        if ok:
+            info = mt5.account_info()
+            if info is not None:
+                say("MT5 CONNECTED login=%s server=%s currency=%s" % (info.login, info.server,
+                                                                     info.currency))
+                if str(info.login) != str(LOGIN):
+                    raise SystemExit("connected account %s is not the requested one" % info.login)
+                return True
+        time.sleep(20)
+    return False
+
+
+def main():
+    if not SYMBOLS:
+        raise SystemExit("M5_SYMBOLS is empty")
+    d_from, d_to = parse_dt(FROM), parse_dt(TO)
+    os.makedirs(OUT, exist_ok=True)
+    if not login():
+        raise SystemExit("could not log the terminal in")
+    total = 0
+    rows = []
+    for sym in SYMBOLS:
+        try:
+            if not mt5.symbol_select(sym, True):
+                say("M5 %s SKIP symbol_select failed (%s)" % (sym, mt5.last_error()))
+                rows.append({"symbol": sym, "count": 0, "error": "symbol_select"})
+                continue
+            bars = mt5.copy_rates_range(sym, mt5.TIMEFRAME_M5, d_from, d_to)
+            if bars is None:
+                say("M5 %s SKIP copy_rates_range None (%s)" % (sym, mt5.last_error()))
+                rows.append({"symbol": sym, "count": 0, "error": str(mt5.last_error())})
+                continue
+            data = [[int(b["time"]), float(b["open"]), float(b["high"]), float(b["low"]),
+                     float(b["close"])] for b in bars]
+            rec = {"symbol": sym, "count": len(data), "from": FROM, "to": TO, "bars": data}
+            with open(os.path.join(OUT, "%s.json" % sym), "w", encoding="utf-8") as f:
+                json.dump(rec, f, separators=(",", ":"))
+            first = datetime.datetime.utcfromtimestamp(data[0][0]).strftime("%Y-%m-%d %H:%M") if data else "-"
+            last = datetime.datetime.utcfromtimestamp(data[-1][0]).strftime("%Y-%m-%d %H:%M") if data else "-"
+            say("M5 %s count=%d first=%s last=%s" % (sym, len(data), first, last))
+            rows.append({"symbol": sym, "count": len(data), "first": first, "last": last})
+            total += len(data)
+        except Exception as e:
+            say("M5 %s ERROR %s" % (sym, e))
+            rows.append({"symbol": sym, "count": 0, "error": str(e)})
+    with open(os.path.join(OUT, "_summary.json"), "w", encoding="utf-8") as f:
+        json.dump({"from": FROM, "to": TO, "symbols": rows, "total_bars": total}, f, indent=1)
+    say("M5 EXPORT DONE symbols=%d bars=%d" % (len(SYMBOLS), total))
+    try:
+        mt5.shutdown()
+    except Exception:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
