@@ -9,7 +9,7 @@ on:
       symbols:
         description: "Comma-separated broker symbols"
         required: true
-        default: "EURUSDc,GBPUSDc,USDJPYc"
+        default: "AUDCADc,AUDCHFc,AUDJPYc,AUDNZDc,AUDUSDc,BTCUSDc,CADJPYc,CHFJPYc,EURAUDc,EURCADc,EURCHFc,EURGBPc,EURJPYc,EURNZDc,EURUSDc,GBPAUDc,GBPCADc,GBPCHFc,GBPJPYc,GBPNZDc,GBPUSDc,NZDJPYc,NZDUSDc,UKOILc,US30c,USDCADc,USDCHFc,USDJPYc,USOILc,USTECc,XAUUSDc"
       from:
         description: "Start (server time, YYYY.MM.DD HH:MM)"
         required: true
